@@ -16,7 +16,7 @@ D = Path(__file__).resolve().parent
 head, body = (D / "src" / "page.html").read_text().split("<!-- end head -->", 1)
 meta = f"""<meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="theme-color" content="#0a0a0c">
+<meta name="theme-color" content="#f2f6f9">
 <meta name="description" content="{DESC}">
 <meta property="og:type" content="website">
 <meta property="og:title" content="RALLY: {TITLE}">
