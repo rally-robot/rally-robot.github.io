@@ -300,13 +300,23 @@ dl.facts dd { margin: 3px 0 0; font-size: 15px; line-height: 1.6; color: var(--i
 .db-row.total { border-top: 1px solid var(--line); padding-top: 10px; margin-top: 4px; }
 .track { position: relative; height: 26px; }
 .track::before { content: ""; position: absolute; left: 0; right: 0; top: 50%; height: 1px; background: var(--line); }
-.track .bar { position: absolute; top: calc(50% - 2px); height: 4px; border-radius: 2px; background: linear-gradient(90deg, rgba(125,121,144,0.5), rgba(169,140,240,0.9)); transform-origin: left center; animation: grow 0.9s var(--ease) both; }
-.track .dot { position: absolute; top: 50%; width: 12px; height: 12px; margin: -6px 0 0 -6px; border-radius: 50%; transition: left 0.6s var(--ease); }
+.track .bar { position: absolute; top: calc(50% - 2px); height: 4px; border-radius: 2px; background: linear-gradient(90deg, rgba(125,121,144,0.5), rgba(169,140,240,0.9)); transition: left 1.1s var(--ease), width 1.1s var(--ease); transition-delay: calc(var(--i, 0) * 70ms); }
+.track .dot { position: absolute; top: 50%; width: 12px; height: 12px; margin: -6px 0 0 -6px; border-radius: 50%; transition: left 1.1s var(--ease), opacity 0.4s, transform 0.5s var(--ease); transition-delay: calc(var(--i, 0) * 70ms); }
+.track .dot.wait { opacity: 0; transform: scale(0.3); }
 .track .dot.b { background: var(--bob); }
-.track .dot.a { background: var(--alice); box-shadow: 0 0 0 3px var(--bg-2), 0 0 14px rgba(169,140,240,0.8); animation: pop 0.6s var(--ease) 0.35s both; }
-@keyframes grow { from { transform: scaleX(0); } }
-@keyframes pop { from { transform: scale(0); } }
-@media (prefers-reduced-motion: reduce) { .track .bar, .track .dot.a { animation: none; } }
+.track .dot.a { background: var(--alice); box-shadow: 0 0 0 3px var(--bg-2), 0 0 14px rgba(169,140,240,0.8); }
+.db-row .val .d { transition: opacity 0.4s, transform 0.5s var(--ease); }
+.db-row .val .d.wait { opacity: 0; transform: translateY(4px); }
+.db-row.total .track .dot.a { box-shadow: 0 0 0 3px var(--bg-2), 0 0 22px rgba(169,140,240,1); }
+@keyframes flash { 0% { background-color: rgba(169,140,240,0.5); } 100% { background-color: var(--alice-soft); } }
+.js .reveal tbody tr { opacity: 0; transform: translateY(10px); transition: opacity 0.6s var(--ease), transform 0.6s var(--ease), background-color 0.2s; transition-delay: calc(0.15s + var(--i, 0) * 60ms); }
+.js .reveal.in tbody tr { opacity: 1; transform: none; }
+.js .reveal.in tr.ours td { animation: flash 1.4s ease calc(0.5s + var(--i, 0) * 60ms) both; }
+@media (prefers-reduced-motion: reduce) {
+  .track .bar, .track .dot, .cost-row .fill, .js .reveal tbody tr { transition: none; }
+  .js .reveal tbody tr { opacity: 1; transform: none; }
+  .js .reveal.in tr.ours td { animation: none; }
+}
 .db-row .val { font: 400 13px/1.2 var(--font-mono); font-variant-numeric: tabular-nums; color: var(--muted); white-space: nowrap; text-align: right; }
 .db-row .val b { color: var(--ink); font-weight: 500; }
 .db-row .val .d { display: block; color: var(--alice); font-weight: 500; }
@@ -328,7 +338,7 @@ dl.facts dd { margin: 3px 0 0; font-size: 15px; line-height: 1.6; color: var(--i
 .cost-row { display: grid; grid-template-columns: minmax(120px, 190px) minmax(0, 1fr) 70px; gap: 16px; align-items: center; }
 .cost-row .lbl { font-size: 14.5px; font-weight: 500; line-height: 1.25; }
 .cost-row .lbl small { display: block; color: var(--muted); font-weight: 400; font-size: 12.5px; }
-.cost-row .fill { height: 30px; border-radius: 8px; background: var(--bob); display: flex; align-items: center; justify-content: flex-end; padding-right: 10px; font: 500 13px/1 var(--font-mono); color: #fff; transform-origin: left; animation: grow 1s var(--ease) both; }
+.cost-row .fill { height: 30px; border-radius: 8px; background: var(--bob); display: flex; align-items: center; justify-content: flex-end; padding-right: 10px; font: 500 13px/1 var(--font-mono); color: #fff; white-space: nowrap; overflow: hidden; transition: width 1.3s var(--ease); transition-delay: calc(var(--i, 0) * 140ms); }
 .cost-row.alice .fill { background: linear-gradient(90deg, #6f52c9, var(--alice)); box-shadow: 0 0 24px rgba(169,140,240,0.35); }
 .cost-row.fable .fill { background: #5a5768; }
 .cost-row .usd { font: 500 13px/1 var(--font-mono); color: var(--muted); text-align: right; }
@@ -870,29 +880,76 @@ footer .mark img { width: 18px; height: 18px; opacity: 0.8; }
     }, { threshold: 0.5 }).observe(video);
   }
 
-  /* ---------- Dumbbell charts ---------- */
+  /* ---------- Animated charts: they play when scrolled into view ---------- */
   function fmt(v) { return v.toFixed(1); }
+  function tween(el, from, to, dp, delay, dur, pre, post) {
+    pre = pre || ""; post = post || "";
+    if (reduced || from === to) { el.textContent = pre + to.toFixed(dp) + post; return; }
+    var t0 = null;
+    el.textContent = pre + from.toFixed(dp) + post;
+    function step(ts) {
+      if (t0 === null) t0 = ts + delay;
+      var k = Math.max(0, Math.min(1, (ts - t0) / dur)), e = 1 - Math.pow(1 - k, 4);
+      el.textContent = pre + (from + (to - from) * e).toFixed(dp) + post;
+      if (k < 1) requestAnimationFrame(step);
+    }
+    requestAnimationFrame(step);
+  }
+  function whenSeen(el, fn) {
+    if (reduced || !("IntersectionObserver" in window)) { el._seen = true; fn(); return; }
+    var ob = new IntersectionObserver(function (es) {
+      es.forEach(function (e) { if (e.isIntersecting) { ob.disconnect(); el._seen = true; fn(); } });
+    }, { threshold: 0.25 });
+    ob.observe(el);
+  }
   function dumbbell(el, rows, opts) {
     opts = opts || {};
-    var max = opts.max || 100, html = "";
-    rows.forEach(function (r) {
-      var lo = Math.min(r.a, r.b), hi = Math.max(r.a, r.b), d = r.b - r.a;
-      var dc = d > 0.05 ? "" : (d < -0.05 ? " neg" : " zero");
-      var ds = (d > 0 ? "+" : d < 0 ? "−" : "±") + (opts.int ? Math.abs(d).toFixed(0) : Math.abs(d).toFixed(1));
-      html += '<div class="db-row' + (r.total ? " total" : "") + '">' +
-        '<div class="lbl">' + r.label + (r.sub ? "<small>" + r.sub + "</small>" : "") + "</div>" +
-        '<div class="track" role="img" aria-label="' + r.label + ": " + r.a + " to " + r.b + '">' +
-          '<span class="bar" style="left:' + (lo / max * 100) + "%;width:" + ((hi - lo) / max * 100) + '%"></span>' +
-          '<span class="dot b" style="left:' + (r.a / max * 100) + '%"></span>' +
-          '<span class="dot a" style="left:' + (r.b / max * 100) + '%"></span>' +
-        "</div>" +
-        '<div class="val">' + (opts.int ? r.a : fmt(r.a)) + " → <b>" + (opts.int ? r.b : fmt(r.b)) + "</b>" +
-          '<span class="d' + dc + '">' + ds + "</span></div></div>";
+    var max = opts.max || 100, dpAll = opts.int ? 0 : 1, prev = el._rows;
+    var same = prev && prev.length === rows.length;
+    if (!same) {
+      el.innerHTML = rows.map(function (r, i) {
+        return '<div class="db-row' + (r.total ? " total" : "") + '" style="--i:' + i + '">' +
+          '<div class="lbl"></div>' +
+          '<div class="track" role="img"><span class="bar"></span><span class="dot b"></span><span class="dot a wait"></span></div>' +
+          '<div class="val"><span class="va"></span> → <b class="vb"></b><span class="d wait"></span></div></div>';
+      }).join("") +
+        '<div class="axis" aria-hidden="true"><span></span><div class="ticks">' +
+        [0, 25, 50, 75, 100].map(function (v) { return '<span style="left:' + v + '%">' + v + "</span>"; }).join("") +
+        "</div><span></span></div>";
+    }
+    var rowEls = el.querySelectorAll(".db-row");
+    rows.forEach(function (r, i) {
+      var row = rowEls[i], d = r.b - r.a, dp = r.dp != null ? r.dp : dpAll;
+      row.querySelector(".lbl").innerHTML = r.label + (r.sub ? "<small>" + r.sub + "</small>" : "");
+      row.querySelector(".track").setAttribute("aria-label", r.label + ": " + r.a + " to " + r.b);
+      var dEl = row.querySelector(".d");
+      dEl.className = "d" + (d > 0.05 ? "" : (d < -0.05 ? " neg" : " zero")) + (el._seen ? "" : " wait");
+      dEl.textContent = (d > 0 ? "+" : d < 0 ? "−" : "±") + Math.abs(d).toFixed(dp);
+      if (!same) {  // start collapsed at Bob's score
+        row.querySelector(".bar").style.cssText = "left:" + (r.a / max * 100) + "%;width:0";
+        row.querySelector(".dot.b").style.left = row.querySelector(".dot.a").style.left = (r.a / max * 100) + "%";
+        row.querySelector(".va").textContent = r.a.toFixed(dp);
+        row.querySelector(".vb").textContent = r.a.toFixed(dp);
+      }
     });
-    html += '<div class="axis" aria-hidden="true"><span></span><div class="ticks">' +
-      [0, 25, 50, 75, 100].map(function (v) { return '<span style="left:' + v + '%">' + v + "</span>"; }).join("") +
-      "</div><span></span></div>";
-    el.innerHTML = html;
+    el._rows = rows;
+    function play() {
+      void el.offsetWidth;
+      rows.forEach(function (r, i) {
+        var row = rowEls[i], lo = Math.min(r.a, r.b), hi = Math.max(r.a, r.b), dp = r.dp != null ? r.dp : dpAll;
+        var from = same ? prev[i] : { a: r.a, b: r.a }, delay = i * 70;
+        row.querySelector(".bar").style.cssText = "left:" + (lo / max * 100) + "%;width:" + ((hi - lo) / max * 100) + "%";
+        row.querySelector(".dot.b").style.left = (r.a / max * 100) + "%";
+        var da = row.querySelector(".dot.a"); da.style.left = (r.b / max * 100) + "%"; da.classList.remove("wait");
+        tween(row.querySelector(".va"), from.a, r.a, dp, delay, 900);
+        tween(row.querySelector(".vb"), from.b, r.b, dp, delay, 1100);
+        var dEl = row.querySelector(".d");
+        setTimeout(function () { dEl.classList.remove("wait"); }, reduced ? 0 : delay + 700);
+      });
+    }
+    el._pending = play;
+    if (el._seen) requestAnimationFrame(play);
+    else if (!el._watch) { el._watch = true; whenSeen(el, function () { requestAnimationFrame(el._pending); }); }
   }
   function segmented(el, items, initial, onPick) {
     items.forEach(function (name) {
@@ -945,11 +1002,19 @@ footer .mark img { width: 18px; height: 18px; opacity: 0.8; }
       { cls: "", label: "Sonnet 5.5", sub: "Bob only", v: 62.3, usd: "" },
       { cls: "alice", label: "Sonnet 5.5", sub: "+ Alice (RALLY)", v: 82.6, usd: "$7.62" }
     ];
-    $("#chart-cost").innerHTML = rows.map(function (r) {
-      return '<div class="cost-row ' + r.cls + '"><div class="lbl">' + r.label + "<small>" + r.sub + "</small></div>" +
-        '<div><div class="fill" style="width:' + r.v + '%">' + fmt(r.v) + "</div></div>" +
+    var cost = $("#chart-cost");
+    cost.innerHTML = rows.map(function (r, i) {
+      return '<div class="cost-row ' + r.cls + '" style="--i:' + i + '"><div class="lbl">' + r.label + "<small>" + r.sub + "</small></div>" +
+        '<div><div class="fill" style="width:' + (reduced ? r.v : 0) + '%">' + fmt(r.v) + "</div></div>" +
         '<div class="usd">' + r.usd + "</div></div>";
     }).join("");
+    whenSeen(cost, function () {
+      void cost.offsetWidth;
+      cost.querySelectorAll(".fill").forEach(function (f, i) {
+        f.style.width = rows[i].v + "%";
+        tween(f, 0, rows[i].v, 1, i * 140, 1300);
+      });
+    });
   })();
 
   // RoboTwin 2.0, sorted by gain.
@@ -960,14 +1025,8 @@ footer .mark img { width: 18px; height: 18px; opacity: 0.8; }
     ["Place Phone Stand", 69, 76], ["Place Shoe", 100, 100], ["Press Stapler", 78, 79], ["Stack Blocks Two", 100, 98]
   ].map(function (r) { return { label: r[0], a: r[1], b: r[2] }; })
    .sort(function (x, y) { return (y.b - y.a) - (x.b - x.a); });
+  RT.push({ label: "Average", sub: "14 tasks", a: 69.4, b: 80.5, total: true, dp: 1 });
   dumbbell($("#chart-robotwin"), RT, { int: true });
-  (function () {
-    var el = document.createElement("div");
-    dumbbell(el, [{ label: "Average", sub: "14 tasks", a: 69.4, b: 80.5, total: true }]);
-    var row = el.querySelector(".db-row");
-    var axis = $("#chart-robotwin .axis");
-    axis.parentNode.insertBefore(row, axis);
-  })();
 
   // Other models.
   dumbbell($("#chart-sol"), [
@@ -1008,6 +1067,10 @@ footer .mark img { width: 18px; height: 18px; opacity: 0.8; }
       seek(parseFloat(b.dataset.t));
       $("#video").scrollIntoView({ behavior: reduced ? "auto" : "smooth", block: "start" });
     });
+  });
+
+  document.querySelectorAll(".panel tbody").forEach(function (tb) {
+    Array.prototype.forEach.call(tb.rows, function (tr, i) { tr.style.setProperty("--i", i); });
   });
 
   /* ---------- BibTeX copy ---------- */
