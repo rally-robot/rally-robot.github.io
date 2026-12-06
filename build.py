@@ -9,8 +9,8 @@ from pathlib import Path
 
 SITE = "https://rally-robot.github.io/"  # used only for the absolute link-preview image URL
 TITLE = "Structuring Robotic Harnesses Through Adversarial and Collaborative Play"
-DESC = ("RALLY: Alice reads a robot's code policy and proposes scenes that break it or related tasks that "
-        "extend it; Bob refines the policy on each one.")
+DESC = ("RALLY helps robotic harnesses improve through adversarial and collaborative play. "
+        "Watch the demonstrations and explore the experiments.")
 
 D = Path(__file__).resolve().parent
 head, body = (D / "src" / "page.html").read_text().split("<!-- end head -->", 1)
@@ -24,7 +24,7 @@ meta = f"""<meta charset="utf-8">
 <meta property="og:image" content="{SITE}static/images/teaser.jpg">
 <meta name="twitter:card" content="summary_large_image">
 <link rel="icon" href="static/images/favicon.svg" type="image/svg+xml">"""
-html = (f'<!doctype html>\n<html lang="en">\n<head>\n{meta}\n{head.strip()}\n</head>\n<body>\n'
+html = (f'<!doctype html>\n<html lang="en">\n<head>\n{meta}\n{head.strip()}\n</head>\n<body>\n\n'
         f"{body.strip()}\n</body>\n</html>\n")
 (D / "index.html").write_text(html)
 print("wrote index.html", len(html), "bytes")

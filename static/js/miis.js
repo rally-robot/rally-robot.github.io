@@ -1,21 +1,7 @@
-// miis.js: Bob and Alice, the two Mii-style characters of the RALLY teaser, live at the bottom of
-// the page and show visitors around. They walk to whatever you hover (a channel, a section, a
-// chart) and say a line about it, look at the cursor, wave when clicked, rally a ball when left
-// alone on the menu, and Bob dozes off when nobody plays. On phones they sit in a corner and
-// speak when a section scrolls into view.
-//
-// The models are the teaser's 3D kit rebuilt in three.js: the head and hair meshes are exported
-// from the kit's own geometry (static/miis/geo.json, made from geo.py) and the faces are the kit's
-// expression atlases (4 x 4 cells: 7 expressions, eyes open and closed).
+// The original RALLY character rig, scoped to the menu and its tennis court.
 import * as THREE from './vendor/three.module.min.js';
-
-if (!window.__miis) { window.__miis = true; start(); }
-
-async function start() {
-  const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
-  const compact = () => matchMedia('(hover: none)').matches || innerWidth < 900;
-  const BASE = (document.querySelector('script[data-miis-base]') || {}).dataset?.miisBase || 'static/miis/';
-
+if(!window.Rally) await new Promise(resolve=>document.addEventListener('rallyready',resolve,{once:true}));
+const api=window.Rally;
   // ---------------------------------------------------------------- kit numbers (metres)
   const G = { BODY_BOTTOM: 0.27, BODY_H: 0.46, HEAD_UP: 0.31, HAND_R: 0.072, HIP_X: 0.068, LEG: 0.27 };
   const EYE_Y = G.BODY_BOTTOM + G.BODY_H + G.HEAD_UP;      // 1.04
@@ -27,16 +13,364 @@ async function start() {
     alice: { shirt: 0xf2421f, legs: 0x2c3550, skin: 0xffe6cf, hair: 0x2b170a, style: 'female_bob', racket: 0xf4f6f8, lefty: true, coach: true },
   };
 
-  // ---------------------------------------------------------------- DOM
-  const layer = document.createElement('div');
-  layer.className = 'mii-layer';
-  layer.innerHTML = '<canvas class="mii-canvas" aria-hidden="true"></canvas>';
-  document.body.appendChild(layer);
-  const canvas = layer.querySelector('canvas');
 
+const $=s=>document.querySelector(s);
+const compact=()=>innerWidth<=760;
+const menu=$('.menu'),arena=$('.arena'),layer=$('.cast'),grid=$('.channels');
+const court=$('#court'),start=$('#lets'),returnBall=$('#return-ball'),cue=$('#cue'),counter=$('#streak');
+const matchup=$('#matchup'),clock=$('#countdown'),speed=$('#speed');
+const zoneStart=.77, acceleration=1.17, baseFlight=1.55;
+const orb={x:0,y:0,el:$('.tennis')};
+const pointer={x:-1,y:-1};
+function make(name){
+  return {name,x:0,tx:0,home:0,yaw:0,tyaw:0,walkT:0,speed:0,hit:$('.mii-hit.'+name),
+    tag:$('.tag.'+name),bubble:$('.bubble.'+name),expr:'neutral',blinkAt:2+Math.random()*2,
+    blinkUntil:0,swing:-1,actT:0,sayUntil:0,pokes:0,lastPoke:-30};
+}
+const B=make('bob'),A=make('alice'),partner=m=>m===A?B:A;
+let W=1,H=1,S=90,GROUND=36,rig=null,now=0,last=0,frameId=0,idle=0,check=5,dozing=false;
+let rally=null, opening=api.intro, hits=0, best=Number(api.storage('rally-best'))||0;
+let challenge=false,exchange=null,nextExchange=11;
+let bounds=null,gameTimer=0,slash=0,previousX=0,lastSwipe=0,sleepAt=0;
+const clamp=(x,lo,hi)=>Math.max(lo,Math.min(hi,x));
+function position(m){
+  const x=m.x,foot=H-GROUND,high=TOP_Y*S;
+  m.tag.style.transform='translate('+x+'px,'+(foot+6)+'px)';
+  // Keep the bubble's anchor independent of its animated scale and rotation.
+  m.bubble.style.left=clamp(x,Math.min(83,.13*W),W-Math.min(83,.13*W))+'px';
+  m.bubble.style.top=(foot-high-10)+'px';
+  const dx=rig ? S*.39 : Math.min(36,S*.41);
+  m.hit.style.transform='translate('+(x-dx)+'px,'+(foot-(rig?high:2*dx))+'px)';
+  m.hit.style.width=2*dx+'px';m.hit.style.height=(rig?high:2*dx)+'px';
+}
+function layout(){
+  const a=arena.getBoundingClientRect(),r=$('.field').getBoundingClientRect();
+  W=a.width;H=a.height;
+  menu.style.setProperty('--board-width',grid.offsetWidth+'px');
+  const gutter=(W-grid.offsetWidth)*.5;
+  const narrow=compact(),tiny=innerWidth<=555;
+  const tall=narrow?(tiny?Math.min(87,W*.216):85):clamp(Math.min(gutter*.82,H*.425),82,195);
+  S=tall/TOP_Y;
+  GROUND=narrow?30:clamp(H*.132,42,78);
+  if(rally?.game){
+    bounds={left:r.left-a.left,right:r.right-a.left,center:r.top-a.top+r.height*.49,lift:r.height*.28};
+    GROUND=narrow?32:clamp(H-bounds.center-.46*S,39,H*.46);
+    B.home=narrow?W*.185:Math.max(.72*S,bounds.left-.25*S);
+  }else{
+    B.home=narrow?(tiny?W*.135:W*.225):Math.max(.79*S,gutter*.6);
+  }
+  A.home=W-B.home;
+  for(const m of [B,A]){m.x=m.tx=m.home;position(m);}
+  rig?.resize();requestFrame();
+}
+function act(m,type,dur,face='happy'){
+  m.expr=face;m.exprUntil=now+dur+.14;m.act=type;m.actT=0;m.actDur=dur;
+  if(type!=='check')m.notes=false;
+  requestFrame();
+}
+function say(m,words,time=1.5){
+  m.bubble.textContent=words;m.bubble.classList.add('on');m.sayUntil=now+time;
+  if(api.paused)setTimeout(()=>m.bubble.classList.remove('on'),time*1000);
+}
+function hide(m){m.bubble.classList.remove('on');m.sayUntil=0;}
+function attention(){
+  idle=now;nextExchange=now+11;
+  if(dozing){dozing=false;B.expr='neutral';}
+}
+function exchangeBall(rounds){
+  if(api.paused||rally||challenge)return;
+  B.keepup=false;exchange={rounds,start:now,index:-1};
+}
+function pass(){
+  const p=(now-exchange.start)/.8, n=Math.floor(p), u=p-n;
+  if(n>=exchange.rounds){
+    exchange=null;orb.el.hidden=true;nextExchange=now+18;B.swing=.06;
+    return;
+  }
+  const from=n%2?B:A,to=partner(from);
+  if(exchange.index!==n){exchange.index=n;from.swing=.05;api.fx('hit',n%2+1);}
+  moveBall(from.x+(to.x-from.x)*u,H-GROUND-S*.63-H*.29*4*u*(1-u));
+}
+function cancelChallenge(){
+  clearTimeout(gameTimer);challenge=false;matchup.hidden=true;
+  menu.classList.remove('challenged','versus');
+  if(!rally?.game)grid.inert=false;
+  for(const m of [A,B]){hide(m);m.pokes=0;}
+  api.refresh();
+}
+function frameCourt(){
+  if(menu.offsetHeight<=innerHeight+1)menu.scrollIntoView({block:'start',behavior:'instant'});
+  else arena.scrollIntoView({block:'center',behavior:'instant'});
+}
+function introduceMatch(){
+  challenge=true;B.keepup=false;orb.el.hidden=true;hide(A);B.tx=B.home;
+  menu.classList.add('challenged');grid.inert=true;
+  act(B,'tilt',1.1,'annoyed');act(A,'tilt',.95,'focused');
+  say(B,'Fine. You do it.',1.4);api.fx('challenge');api.refresh();
+  frameCourt();
+  gameTimer=setTimeout(()=>{
+    if(!challenge||!api.visible){cancelChallenge();return;}
+    hide(B);menu.classList.add('versus');matchup.hidden=false;frameCourt();
+    B.swing=.08;act(A,'cheer',.92,'cheer');api.fx('versus');
+    gameTimer=setTimeout(()=>{
+      if(!challenge||!api.visible){cancelChallenge();return;}
+      begin();
+    },1450);
+  },1100);
+}
+function poke(m){
+  if(rally?.game||challenge)return;
+  const sleeping=dozing, stamp=performance.now();
+  attention();hide(m);exchange=null;orb.el.hidden=true;
+  m.pokes=stamp-(m.pokeAt??-3000)<2600?m.pokes+1:1;m.lastPoke=now;m.pokeAt=stamp;
+  if(m===A){
+    if(m.pokes===1){act(A,'tilt',.9,'focused');api.fx('poke');}
+    else if(m.pokes===2){A.notes=true;act(A,'check',1.45,'focused');api.fx('write');say(A,'Noted.');}
+    else if(m.pokes===3){act(A,'wave',.8,'focused');api.fx('whistle');act(B,'flinch',.6,'cheer');say(A,'Ready, Bob?');}
+    else {m.pokes=0;exchangeBall(2);if(api.paused)say(A,'Your serve!');}
+  }else if(m.pokes===5){
+    introduceMatch();
+  }else if(sleeping){
+    act(B,'cheer',1.15,'cheer');B.dropUntil=now+1.1;api.fx('cheer');say(B,'I’m awake!');
+  }else{
+    api.fx('poke',m.pokes);act(B,m.pokes===2?'tilt':'flinch',.56,m.pokes<3?'focused':'annoyed');
+    if(m.pokes===2)say(B,'Hey!');
+    if(m.pokes===3){A.notes=true;act(A,'check',1.6,'focused');api.fx('write');say(A,'New perturbation.',1.85);}
+    if(m.pokes===4){
+      B.exprUntil=now+2.4;say(B,'Seriously?');
+      if(!api.paused){B.tx=B.home+Math.min(.22*S,B.home*.2);B.homeAt=now+.85;}
+    }
+  }
+  if(api.paused){if(!m.sayUntil&&!challenge)say(m,m===A?'Noted.':'Hey!');m.act=null;requestFrame();}
+}
+for(const m of [B,A]){
+  m.hit.addEventListener('click',()=>poke(m));
+  m.hit.addEventListener('pointerenter',e=>{
+    if(api.paused||rally||challenge||dozing||e.pointerType==='touch'||now-m.lastPoke<.8)return;
+    act(m,'tilt',.65,m===B?'happy':'focused');
+  });
+  m.tag.addEventListener('pointerenter',()=>{if(!api.paused&&!rally&&!challenge)act(m,'wave',1.05);});
+}
+for(const tile of grid.querySelectorAll('.ch')){
+  tile.addEventListener('pointerenter',e=>{
+    if(e.pointerType==='touch'||api.paused||rally||challenge||opening||exchange||dozing||now-B.lastPoke<1.5)return;
+    if(tile.hash==='#robustness'){A.swing=.06;act(A,'tilt',.75,'focused');act(B,'flinch',.57,'focused');}
+    if(tile.hash==='#generalization'){act(A,'wave',1.06);act(B,'wave',1.1);}
+    if(tile.hash==='#rally-bob')act(B,'cheer',1.1,'cheer');
+    if(tile.hash==='#method'){A.notes=true;act(A,'check',1.2,'focused');}
+  });
+}
+$('.round.l').addEventListener('pointerenter',()=>{if(!api.paused&&!rally&&!challenge)act(A,'check',1.55);});
+menu.addEventListener('pointermove',e=>{
+  if(api.paused||rally||challenge||e.pointerType==='touch')return;
+  const rect=arena.getBoundingClientRect();
+  pointer.x=e.clientX-rect.left;pointer.y=e.clientY-rect.top;
+  if(!dozing)idle=now;
+  if(Math.abs(pointer.x-B.x)<S*.74&&Math.abs(pointer.y-(H-GROUND-S*EYE_Y))<S*.64){
+    if(Math.abs(pointer.x-previousX)>S*.27){
+      slash=now-lastSwipe<.32?slash+1:1;previousX=pointer.x;lastSwipe=now;
+      if(slash>=6&&!(B.wobble>now)){B.wobble=now+1.8;B.expr='tired';B.exprUntil=B.wobble;api.fx('dizzy');slash=0;}
+    }
+  }
+},{passive:true});
+menu.addEventListener('pointerleave',()=>{pointer.x=-1;});
+function moveBall(x,y){
+  orb.x=x;orb.y=y;orb.el.hidden=false;
+  orb.el.style.transform='translate('+x+'px,'+y+'px)';
+}
+function resetPlayers(){
+  B.keepup=false;orb.el.hidden=true;
+  for(const m of [B,A]){m.swing=-1;hide(m);m.act=null;m.expr='neutral';m.pokes=0;m.homeAt=0;m.wobble=0;m.dropUntil=0;}
+  attention();
+}
+function quit(focus=false){
+  if(challenge)cancelChallenge();
+  exchange=null;
+  if(!rally?.game)return;
+  rally=null;api.music(false);resetPlayers();
+  court.hidden=true;court.classList.remove('ready-shot','spent','missed','replay');
+  clock.hidden=true;menu.classList.remove('playing');grid.inert=false;
+  start.hidden=true;B.tag.querySelector('span').textContent='Bob';
+  for(const m of [B,A]){m.tag.inert=false;m.hit.inert=false;}
+  layout();api.refresh();
+  if(focus){
+    B.hit.focus({preventScroll:true});
+    menu.scrollIntoView({block:'start',behavior:'instant'});
+  }
+}
+function ready(){
+  hits=0;counter.textContent='0';speed.textContent='1.0×';
+  hide(B);hide(A);
+  Object.assign(rally,{phase:'ready',time:0,count:0,swung:false,from:A});
+  court.classList.remove('ready-shot','spent','missed','replay');
+  returnBall.setAttribute('aria-label','Return the ball in the blue zone');
+  cue.textContent='Tap or press Space in blue. One swing per ball.';
+  api.music(true);last=0;requestFrame();
+}
+function begin(){
+  clearTimeout(gameTimer);
+  challenge=false;exchange=null;opening=false;resetPlayers();matchup.hidden=true;
+  menu.classList.remove('challenged','versus');
+  rally={game:true};menu.classList.add('playing');grid.inert=true;
+  B.tag.querySelector('span').textContent='You';
+  for(const m of [B,A]){m.tag.inert=true;m.hit.inert=true;}
+  court.hidden=false;$('#best').textContent='Best '+best;start.hidden=false;
+  ready();layout();returnBall.focus({preventScroll:true});
+  frameCourt();
+  api.refresh();
+}
+function serve(from){
+  const multiplier=acceleration**hits,flight=baseFlight/multiplier;
+  speed.textContent=multiplier.toFixed(1)+'×';
+  Object.assign(rally,{phase:'play',from,time:0,dur:from===A?flight:flight*.65,swung:false});
+  from.swing=.07;court.classList.remove('ready-shot','spent');
+  api.fx('hit',from===A?1:2);
+}
+function missed(){
+  const early=rally.swung;
+  rally.phase='lost';rally.time=0;
+  orb.el.hidden=true;court.classList.remove('ready-shot','spent');court.classList.add('missed');
+  A.notes=true;act(A,'check',1.4,'focused');act(B,'tilt',1.15,'happy');api.fx('miss');
+  say(B,hits>7?'Okay, nice!':'See?',1.75);say(A,'Noted.',1.6);
+  cue.textContent=early?'Too early!':'Too late!';
+  returnBall.setAttribute('aria-label','Serve again');api.music(false);
+}
+function hit(){
+  if(!rally?.game)return;
+  if(rally.phase==='lost'){
+    if(rally.time>=.65)ready();
+    return;
+  }
+  // One attempt consumes this incoming ball. Ignore every other input until
+  // Alice serves again, even if the player mixes touch, clicks and keys.
+  if(rally.phase!=='play'||rally.from!==A||rally.swung)return;
+  rally.swung=true;
+  if(rally.time/rally.dur<zoneStart){
+    B.swing=.08;B.expr='annoyed';B.exprUntil=now+.65;
+    api.fx('swing');court.classList.add('spent');cue.textContent='Too early!';
+    return;
+  }
+  hits++;counter.textContent=hits;
+  if(hits>best){best=hits;$('#best').textContent='Best '+best;api.storage('rally-best',best);}
+  if(hits%5===0){api.fx('cheer');act(B,'cheer',.72,'cheer');}
+  cue.textContent=hits%5===0?'Great rally!':'Nice return!';
+  serve(B);
+}
+start.addEventListener('click',()=>quit(true));
+returnBall.addEventListener('click',hit);
+document.addEventListener('keydown',ev=>{
+  if(challenge&&ev.key==='Escape'){ev.preventDefault();cancelChallenge();return;}
+  if(!rally?.game)return;
+  if(ev.key==='Escape'){ev.preventDefault();quit(true);}
+  else if((ev.code==='Space'||(ev.key==='Enter'&&ev.target===returnBall))&&ev.target!==start&&ev.target!==$('#sound')){
+    ev.preventDefault();if(!ev.repeat)hit();
+  }
+});
+document.addEventListener('rallyquit',()=>quit());
+function tennis(dt){
+  rally.time+=dt;
+  if(rally.phase==='ready'){
+    moveBall(bounds.right,bounds.center);
+    const count=3-Math.floor(rally.time/.72);
+    if(count<=0){clock.hidden=true;serve(A);cue.textContent='Wait for the blue zone';}
+    else if(count!==rally.count){
+      rally.count=count;clock.hidden=false;
+      clock.textContent=count;api.fx('count',count);
+      if(!api.paused)clock.animate([{transform:'scale(1.38)',opacity:.2},{transform:'scale(.95)',opacity:1,offset:.32},{transform:'scale(1)',opacity:1}],{duration:440,easing:'ease-out'});
+    }
+    return;
+  }
+  if(rally.phase==='lost'&&rally.time>=.65&&!court.classList.contains('replay')){
+    court.classList.add('replay');
+    cue.textContent=(rally.swung?'Too early! ':'Too late! ')+'Tap or press Space to try again.';
+  }
+  if(rally.phase!=='play')return;
+  const u=clamp(rally.time/rally.dur,0,1),right=rally.from===B;
+  const v=right?u:1-u;
+  moveBall(bounds.left+v*(bounds.right-bounds.left),bounds.center-bounds.lift*4*u*(1-u));
+  if(!right&&!rally.swung&&u>=zoneStart&&!court.classList.contains('ready-shot')){
+    court.classList.add('ready-shot');cue.textContent='Hit now!';
+  }
+  if(u>=1){
+    if(right){serve(A);cue.textContent='Wait for the blue zone';}
+    else if(rally.time>=rally.dur*1.025)missed();
+  }
+}
+function introPlay(){
+  const t=api.age;
+  for(const m of [A,B]){
+    const f=clamp((t-.12)/.72,0,1),leading=(1-f)**2;
+    m.x=m.home+(m===B?-1:1)*(B.home+S)*leading;m.tx=m.home;
+  }
+  if(t<.9)return;
+  const f=clamp((t-.9)/.52,0,2);
+  if(!rally){rally={phase:'intro'};A.swing=.08;api.fx('hit');}
+  if(f>=1&&!rally.back){B.swing=.05;rally.back=true;api.fx('hit',2);}
+  const u=Math.abs(1-f);
+  if(f<2)moveBall(B.home+u*(A.home-B.home),H-GROUND-.57*S-4*u*(1-u)*H*.54);
+  else {orb.el.hidden=true;rally=null;opening=false;act(B,'wave',.8);act(A,'wave',1);}
+}
+document.addEventListener('rallyskip',()=>{
+  if(!opening)return;
+  opening=false;rally=null;resetPlayers();layout();
+});
+function requestFrame(){
+  if(!frameId&&api.visible)frameId=requestAnimationFrame(tick);
+}
+function tick(time){
+  frameId=0;if(!api.visible)return;
+  const elapsed=(time-(last||time))/1000,dt=Math.min(.06,elapsed);last=time;now+=dt;
+  const moving=!api.paused||rally?.game;
+  if(rally?.game)tennis(elapsed);
+  else if(opening&&api.intro)introPlay();
+  else if(moving){
+    const wait=now-idle;
+    if(wait>26&&!dozing){B.expr='tired';dozing=true;sleepAt=now;api.fx('sleep');}
+    if(dozing&&now-sleepAt>6){act(A,'tilt',1.1,'focused');api.fx('whistle');attention();act(B,'flinch',.6,'cheer');}
+    if(now>check&&!A.act&&!challenge){act(A,'check',1.95,'focused');check=now+10+Math.random()*7;}
+    if(now>=nextExchange&&!exchange&&!dozing&&!challenge&&!B.act&&!A.act)exchangeBall(4);
+    B.keepup=!exchange&&!dozing&&!challenge&&wait>4&&!B.act&&Math.abs(B.tx-B.x)<3;
+    if(exchange)pass();
+    else if(!B.keepup)orb.el.hidden=true;
+  }else{orb.el.hidden=true;B.keepup=false;}
+  for(const m of [B,A]){
+    if(m.homeAt&&m.homeAt<now){m.tx=m.home;m.homeAt=0;}
+    if(m.sayUntil&&m.sayUntil<now)hide(m);
+    if(!rig){m.x=m.tx;if(m.act&&now>m.lastPoke+1.5)m.act=null;}
+  }
+  if(rig)rig.draw(moving?dt:0);
+  if(B.keepup&&rig&&!rally&&moving){
+    const [x,y]=rig.racket(),u=(now%.78)/.78;
+    moveBall(x,y-.071*S-4*u*(1-u)*.255*S);
+    if(u<dt/.78 && now-idle<7)api.fx('bounce');
+  }
+  for(const m of [B,A])position(m);
+  if(moving)requestFrame();
+}
+document.addEventListener('rallyvisibility',()=>{
+  if(!api.visible&&challenge)cancelChallenge();
+  if(api.paused)exchange=null;
+  last=0;requestFrame();
+});
+new ResizeObserver(layout).observe(arena);
+layout();
+try {
+  rig=await mesh();layout();
+} catch(e) {
+  layer.classList.add('no3d');layer.querySelector('canvas')?.remove();layout();
+}
+layer.classList.add('ready');api.enter();opening=api.intro&&api.age<1.84;
+if(!opening&&!api.paused){act(A,'wave',1.12);act(B,'wave',.94);}
+requestFrame();
+
+async function mesh(){
+  const BASE='static/miis/';
+  const canvas=document.createElement('canvas');canvas.className='mii-canvas';canvas.setAttribute('aria-hidden','true');
+  if(!canvas.getContext('webgl2',{alpha:true,antialias:true}))throw new Error('WebGL unavailable');
+  layer.prepend(canvas);
   // ---------------------------------------------------------------- data
   let geo;
-  try { geo = await (await fetch(BASE + 'geo.json')).json(); } catch (e) { layer.remove(); return; }
+  try { geo = await (await fetch(BASE + 'geo.json')).json(); } catch (e) { throw new Error("Character mesh unavailable"); }
   const unpackV = (s, q) => { const b = Uint8Array.from(atob(s), (c) => c.charCodeAt(0)); const i = new Int16Array(b.buffer); const f = new Float32Array(i.length); for (let k = 0; k < i.length; k++) f[k] = i[k] / q; return f; };
   const unpackF = (s) => { const b = Uint8Array.from(atob(s), (c) => c.charCodeAt(0)); return new Uint16Array(b.buffer); };
   function meshGeo(part) {
@@ -72,7 +406,7 @@ async function start() {
 
   // ---------------------------------------------------------------- renderer
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true });
-  renderer.setPixelRatio(Math.min(devicePixelRatio || 1, 2));
+  renderer.setPixelRatio(Math.min(devicePixelRatio || 1, 1.75));
   renderer.outputColorSpace = THREE.SRGBColorSpace;
   const scene = new THREE.Scene();
   const cam = new THREE.OrthographicCamera(0, 1, 1, 0, -4000, 4000);
@@ -163,7 +497,7 @@ async function start() {
 
     const head = new THREE.Group(); head.position.y = EYE_Y; tilt.add(head);
     head.add(new THREE.Mesh(headGeo, skinM));
-    const atlas = texLoader.load(BASE + name + '_face.png');
+    const atlas = texLoader.load(BASE + name + '_face.png', requestFrame);
     atlas.colorSpace = THREE.SRGBColorSpace;
     atlas.repeat.set(0.25, 0.25);
     atlas.anisotropy = 4;
@@ -210,164 +544,21 @@ async function start() {
     return { name, L, root, tilt, body, head, legs, hR, hL, racket, board, atlas, sweet: racket.userData.sweet };
   }
 
-  // ---------------------------------------------------------------- the two characters
-  const ball = new THREE.Mesh(new THREE.SphereGeometry(1, 20, 14), std(0xdff25a, { roughness: 0.6, emissive: 0xc8e04a, emissiveIntensity: 0.25 }));
-  ball.visible = false; scene.add(ball);
 
-  const C = {};
-  for (const name of ['bob', 'alice']) {
-    const m = buildMii(name);
-    scene.add(m.root);
-    const tag = document.createElement('span'); tag.className = 'mii-tag'; tag.textContent = name === 'bob' ? 'Bob' : 'Alice'; layer.appendChild(tag);
-    const bubble = document.createElement('div'); bubble.className = 'mii-bubble ' + name; bubble.setAttribute('role', 'status'); layer.appendChild(bubble);
-    const hit = document.createElement('button'); hit.className = 'mii-hit'; hit.type = 'button';
-    hit.setAttribute('aria-label', name === 'bob' ? 'Bob: say hi' : 'Alice: say hi'); layer.appendChild(hit);
-    C[name] = Object.assign(m, {
-      tag, bubble, hit,
-      x: 0, tx: 0, y: 0, yaw: 0, tyaw: 0, walkT: 0, speed: 0,
-      act: null, actT: 0, expr: 'neutral', blinkAt: 1 + Math.random() * 3, blinkUntil: 0,
-      sayUntil: 0, lookX: 0, lookY: 0, home: 0, swing: -1,
-    });
+  for(const m of [B,A]){
+    Object.assign(m,buildMii(m.name));scene.add(m.root);
   }
-  const B = C.bob, A = C.alice;
-  const partner = (m) => (m === B ? A : B);
-
-  // ---------------------------------------------------------------- layout
-  let W = 0, H = 0, S = 100, GROUND = 16;
-  function layout() {
-    W = innerWidth;
-    const small = compact();
-    H = small ? 190 : 270;
-    S = (small ? 92 : 148) / TOP_Y;
-    GROUND = small ? 14 : 18;
-    renderer.setSize(W, H, false);
-    canvas.style.width = W + 'px'; canvas.style.height = H + 'px';
-    cam.left = 0; cam.right = W; cam.top = H; cam.bottom = 0; cam.updateProjectionMatrix();
-    const content = Math.min(W - 48, 1140);
-    const margin = (W - content) / 2;
-    if (small) { B.home = W - 1.9 * S; A.home = W - 0.8 * S; }
-    else {
-      B.home = Math.max(0.8 * S, margin / 2);
-      A.home = Math.min(W - 0.8 * S, W - margin / 2);
-    }
-    for (const m of [B, A]) { m.root.scale.setScalar(S); if (!m.placed) { m.x = m.tx = m.home; m.placed = true; } }
-    ball.scale.setScalar(0.04 * S);
-  }
-  layout();
-  addEventListener('resize', () => { layout(); goHome(); });
-
-  // ---------------------------------------------------------------- face
-  function setFace(m, blink) {
-    const k = EXPR[m.expr] * 2 + (blink ? 1 : 0);
-    m.atlas.offset.set((k % 4) * 0.25, Math.floor(k / 4) * 0.25);
-  }
-
-  // ---------------------------------------------------------------- speech
-  function say(m, text, ms) {
-    if (!text) return;
-    m.bubble.innerHTML = text;
-    m.bubble.classList.add('on');
-    m.sayUntil = now + (ms || Math.max(2600, text.replace(/<[^>]+>/g, '').split(/\s+/).length * 330 + 1400)) / 1000;
-    m.bw = 0;
-  }
-  function hush(m) { m.bubble.classList.remove('on'); m.sayUntil = 0; }
-
-  // ---------------------------------------------------------------- actions
-  function doAct(m, act, dur) { m.act = act; m.actT = 0; m.actDur = dur; }
-  function walkTo(m, x) {
-    x = Math.max(0.45 * S, Math.min(W - 0.45 * S, x));
-    if (reduce) { m.x = m.tx = x; return; }
-    m.tx = x;
-  }
-  function goHome() { if (!rally) { walkTo(B, B.home); walkTo(A, A.home); } }
-
-  // ---------------------------------------------------------------- rally (menu only)
-  let rally = null;     // {from, to, t, T, p0, p1}
-  function startRally() {
-    if (reduce || compact()) return;
-    rally = { phase: 'walk' };
-    walkTo(B, W * 0.32); walkTo(A, W * 0.68);
-    say(B, 'Rally?', 1400); setTimeout(() => say(A, 'Rally!', 1400), 600);
-  }
-  function stopRally() {
-    if (!rally) return;
-    rally = null; ball.visible = false; B.swing = A.swing = -1; goHome();
-  }
-  function launch(from) {
-    const to = partner(from);
-    const p0 = new THREE.Vector3(); from.sweet.getWorldPosition(p0);
-    const p1 = new THREE.Vector3(to.x - Math.sign(to.x - from.x) * 0.55 * S, GROUND + 0.62 * S, 40);
-    rally.flight = { from, to, t: 0, T: 0.95 + Math.random() * 0.25, p0, p1, h: (0.9 + Math.random() * 0.5) * S };
-    ball.visible = true;
-  }
-
-  // ---------------------------------------------------------------- interaction
-  let now = 0, last = performance.now(), idleSince = 0, pointer = { x: -1, y: -1 }, dozing = false;
-  function poke() {
-    idleSince = now;
-    if (dozing) { dozing = false; B.expr = 'neutral'; B.act = null; }
-  }
-  const atMenu = () => { const hero = document.querySelector('.menu'); return hero ? hero.getBoundingClientRect().bottom > innerHeight * 0.55 : false; };
-
-  let hoverEl = null, hoverTimer = 0;
-  function speakerFor(el) { const w = el.dataset.mii; return w === 'alice' ? A : w === 'bob' ? B : null; }
-  function react(el) {
-    const m = speakerFor(el); if (!m) return;
-    stopRally();
-    const r = el.getBoundingClientRect();
-    let x;
-    if (compact()) x = m.home;
-    else if (r.width < 420) x = r.left + r.width / 2 + (m === B ? -0.35 : 0.35) * S;
-    else x = m === B ? r.left - 0.42 * S : r.right + 0.42 * S;
-    walkTo(m, x);
-    const other = partner(m);
-    if (!compact() && Math.abs(other.tx - x) < 0.9 * S) walkTo(other, other.home);
-    m.expr = el.dataset.face || (m === A ? 'focused' : 'happy');
-    m.exprUntil = now + 4;
-    say(m, el.dataset.line);
-    if (el.dataset.act) doAct(m, el.dataset.act, el.dataset.act === 'cheer' ? 1.1 : 1.4);
-    m.returnAt = now + 7;
-  }
-  document.addEventListener('pointerover', (e) => {
-    if (e.pointerType === 'touch') return;
-    const el = e.target.closest && e.target.closest('[data-line]');
-    if (el === hoverEl) return;
-    hoverEl = el; clearTimeout(hoverTimer);
-    if (el) hoverTimer = setTimeout(() => react(el), 220);
-  });
-  addEventListener('pointermove', (e) => { pointer.x = e.clientX; pointer.y = e.clientY; poke(); }, { passive: true });
-  addEventListener('scroll', () => { poke(); if (rally && !atMenu()) stopRally(); }, { passive: true });
-  addEventListener('keydown', poke);
-
-  // phones: speak when a section comes into view
-  if ('IntersectionObserver' in window) {
-    const seen = new Set();
-    const io = new IntersectionObserver((es) => {
-      if (!compact()) return;
-      es.forEach((e) => { if (e.isIntersecting && !seen.has(e.target)) { seen.add(e.target); react(e.target); } });
-    }, { threshold: 0.5 });
-    document.querySelectorAll('[data-line][data-scroll]').forEach((el) => io.observe(el));
-  }
-
-  const HI = {
-    bob: ["Hi! I'm Bob, a robotic harness.", 'I write the robot’s code.', 'Alone, I refine by brute force. With Alice, I improve with structure.'],
-    alice: ["I'm Alice, Bob's coach!", 'I read Bob’s code to find his weaknesses.', 'Then I propose the scene that breaks it, or the next task to practice.'],
+  const ease=t=>t<=0?0:t>=1?1:t*t*(3-2*t), lerp=(a,b,t)=>a+(b-a)*t, v3=new THREE.Vector3();
+  return {
+    resize(){renderer.setSize(W,H,false);cam.left=0;cam.right=W;cam.top=H;cam.bottom=0;cam.updateProjectionMatrix();
+      for(const m of [B,A])m.root.scale.setScalar(S);
+    },
+    draw(dt){pose(A,dt);pose(B,dt);renderer.render(scene,cam);},
+    racket(){B.sweet.getWorldPosition(v3);return [v3.x,H-v3.y];}
   };
-  for (const m of [B, A]) {
-    let n = 0;
-    m.hit.addEventListener('click', () => {
-      poke(); stopRally();
-      m.expr = 'cheer'; m.exprUntil = now + 1.6;
-      doAct(m, n % 2 ? 'cheer' : 'wave', 1.4);
-      say(m, HI[m.name][n++ % HI[m.name].length]);
-    });
+  function setFace(m,blink){
+    const k=EXPR[m.expr]*2+(blink?1:0);m.atlas.offset.set(k%4*.25,Math.floor(k/4)*.25);
   }
-
-  // ---------------------------------------------------------------- pose
-  const ease = (t) => (t <= 0 ? 0 : t >= 1 ? 1 : t * t * (3 - 2 * t));
-  const lerp = (a, b, t) => a + (b - a) * t;
-  const v3 = new THREE.Vector3();
-
   function pose(m, dt) {
     const L = m.L, side = L.lefty ? 1 : -1;       // racket hand side in body x (Bob's right = -x)
     // walking
@@ -381,7 +572,7 @@ async function start() {
 
     // facing: walking direction, the partner in a rally, else three-quarter toward the viewer
     if (walking) m.tyaw = Math.sign(dx) * 1.35;
-    else if (rally && rally.phase !== 'walk') m.tyaw = (partner(m).x > m.x ? 1 : -1) * 0.95;
+    else if (rally) m.tyaw = (partner(m).x > m.x ? 1 : -1) * 0.95;
     else m.tyaw = (m === B ? 0.32 : -0.32);
     m.yaw = lerp(m.yaw, m.tyaw, 1 - Math.exp(-dt * 9));
 
@@ -397,16 +588,23 @@ async function start() {
     if (L.coach) lh.set(-side * 0.16, hipY + 0.13, 0.2);
     rh.z += -st * 0.06 * amp; lh.z += st * 0.06 * amp;
     if (walking) { rh.set(side * 0.25, hipY - 0.04, 0.1 - st * 0.06 * amp); rk.set(1.75, 0, -side * 0.2); }
-    else if (rally && rally.phase === 'play') { rh.set(side * 0.3, hipY, 0.14); rk.set(0.45, 0, -side * 1.25); }
+    else if (rally) { rh.set(side * 0.3, hipY, 0.14); rk.set(0.45, 0, -side * 1.25); }
 
     let headYaw = 0, headPitch = 0, headRoll = 0, jump = 0;
     // look at the cursor (not while walking)
-    if (!compact() && pointer.x >= 0 && !walking) {
-      const hx = m.x, hy = innerHeight - (GROUND + EYE_Y * S);
+    if (!compact() && pointer.x >= 0 && !walking && !rally && !challenge) {
+      const hx = m.x, hy = H - (GROUND + EYE_Y * S);
       headYaw = Math.max(-0.5, Math.min(0.5, (pointer.x - hx) / 600)) - m.yaw * 0.35;
       headPitch = Math.max(-0.35, Math.min(0.25, (pointer.y - hy) / 900));
     }
 
+    if(rally){
+      headPitch = Math.max(-.43,Math.min(.32, (orb.y - H + GROUND + EYE_Y*S)/430));
+      headYaw=(m === B ? .25 : -.25);
+    }
+    if(m.wobble>now){headRoll=.36*Math.sin(17*now);headYaw+=.18*Math.sin(now*11);}
+    if(m.act==='flinch'){const f=Math.sin(Math.min(1,m.actT/m.actDur)*Math.PI);headPitch=-.32*f;lean=-.2*f;jump=.1*f;}
+    if(m.act==='tilt'){headRoll=.29*Math.sin(m.actT/m.actDur*Math.PI);headYaw-=.19;}
     // actions
     if (m.act) {
       m.actT += dt;
@@ -445,7 +643,7 @@ async function start() {
     }
     // keep-up (Bob, idle, not on the menu rally): the racket flat in front, the ball bounces on it
     if (m === B && m.keepup && !walking && !m.act) {
-      rh.set(side * 0.12, hipY + 0.06, 0.3); rk.set(-1.45, 0, 0);
+      rh.set(side * 0.25, hipY + 0.06, 0.3); rk.set(-1.45, 0, 0);
       headPitch = 0.28; headYaw = 0;
     }
     // dozing
@@ -459,8 +657,16 @@ async function start() {
     m.tilt.rotation.x = 0.16 + lean; m.tilt.rotation.z = roll;
     m.head.rotation.set(headPitch, headYaw, headRoll);
     m.body.rotation.y = headYaw * 0.15;
+    if(m.act==='check' && m.notes) {
+      rh.set(-side*.045+.032*Math.sin(now*20),hipY+.36,.34);
+      rk.set(1.8,.15,-side*.3);
+    }
     m.hR.position.copy(rh); m.hL.position.copy(lh);
     m.racket.rotation.copy(rk);
+    if (m.dropUntil>now) {
+      const k=Math.sin(Math.PI*(m.dropUntil-now)/1.1);
+      m.racket.position.y=-.42*k;m.racket.rotation.z+=k*side*2.05;
+    }else m.racket.position.y=0;
     if (m.board) m.board.rotation.set(m.act === 'check' ? -0.9 : -0.3, side * 0.3, 0);
 
     // face
@@ -468,71 +674,5 @@ async function start() {
     if (now > m.blinkAt) { m.blinkUntil = now + 0.13; m.blinkAt = now + 2.2 + Math.random() * 3.5; }
     setFace(m, (dozing && m === B) || now < m.blinkUntil);
 
-    // HTML: name tag under the feet, bubble over the head, hit box over the body
-    const sx = m.x, footY = H - GROUND;   // canvas px from the top
-    const top = innerHeight - H;
-    m.tag.style.transform = `translate(${sx}px, ${top + footY + 2}px) translate(-50%, 0)`;
-    const headTop = top + H - (GROUND + (TOP_Y + 0.1 + jump) * S);
-    if (!m.bw && m.bubble.classList.contains('on')) m.bw = m.bubble.offsetWidth;
-    const hw = (m.bw || 200) / 2 + 8;
-    const bx = Math.max(hw, Math.min(W - hw, sx));
-    m.bubble.style.transform = `translate(${bx}px, ${headTop}px) translate(-50%, -100%)`;
-    m.bubble.style.setProperty('--tail', (sx - bx) + 'px');
-    m.hit.style.transform = `translate(${sx - 0.35 * S}px, ${top + H - GROUND - TOP_Y * S}px)`;
-    m.hit.style.width = 0.7 * S + 'px'; m.hit.style.height = TOP_Y * S + 'px';
-    if (m.sayUntil && now > m.sayUntil) hush(m);
-    if (m.returnAt && now > m.returnAt && !m.sayUntil) { m.returnAt = 0; walkTo(m, m.home); }
   }
-
-  // ---------------------------------------------------------------- loop
-  let keepT = 0, checkAt = 6, intro = true;
-  function frame(t) {
-    requestAnimationFrame(frame);
-    if (document.hidden) { last = t; return; }
-    const dt = Math.min(0.05, (t - last) / 1000); last = t; now += dt;
-
-    // idle behaviour
-    const idle = now - idleSince;
-    if (!rally && !intro && atMenu() && idle > 6 && !B.sayUntil && !A.sayUntil && !compact()) startRally();
-    if (!rally && idle > 28 && !dozing && !B.sayUntil) { dozing = true; B.expr = 'tired'; say(B, 'Zz…', 3000); }
-    if (!rally && now > checkAt) { if (!A.act && !A.sayUntil) doAct(A, 'check', 2.2); checkAt = now + 9 + Math.random() * 6; }
-    B.keepup = !rally && !dozing && !compact() && idle > 3 && !B.sayUntil && Math.abs(B.tx - B.x) < 2;
-
-    // the rally ball
-    if (rally) {
-      ball.visible = !!rally.flight;
-      if (rally.phase === 'walk' && Math.abs(B.tx - B.x) < 3 && Math.abs(A.tx - A.x) < 3) { rally.phase = 'play'; launchDelay = 0.6; }
-      if (rally.phase === 'play') {
-        if (!rally.flight) { launchDelay -= dt; if (launchDelay <= 0) { B.swing = 0; rally.next = B; rally.hitIn = 0.22; } }
-        if (rally.hitIn !== undefined && rally.hitIn !== null) { rally.hitIn -= dt; if (rally.hitIn <= 0) { launch(rally.next); rally.hitIn = null; } }
-        const f = rally.flight;
-        if (f) {
-          f.t += dt;
-          const u = Math.min(1, f.t / f.T);
-          ball.position.set(lerp(f.p0.x, f.p1.x, u), lerp(f.p0.y, f.p1.y, u) + Math.sin(u * Math.PI) * f.h, 40);
-          if (u > 0.78 && f.to.swing < 0 && !f.swung) { f.to.swing = 0; f.swung = true; }
-          if (u >= 1) { rally.flight = null; rally.next = f.to; rally.hitIn = 0.0; rally.count = (rally.count || 0) + 1; }
-        }
-      }
-    } else if (B.keepup) {
-      keepT += dt;
-      B.sweet.getWorldPosition(v3);
-      const u = (keepT % 0.62) / 0.62;
-      ball.visible = true;
-      ball.position.set(v3.x, v3.y + 0.05 * S + Math.sin(u * Math.PI) * 0.42 * S, v3.z + 30);
-    } else if (ball.visible) ball.visible = false;
-
-    pose(B, dt); pose(A, dt);
-    renderer.render(scene, cam);
-  }
-  let launchDelay = 0;
-
-  // intro: they hop in from the sides, as in the teaser
-  B.x = -0.8 * S; A.x = W + 0.8 * S; B.tx = B.home; A.tx = A.home;
-  if (reduce) { B.x = B.home; A.x = A.home; }
-  setTimeout(() => { B.expr = 'happy'; B.exprUntil = now + 2; doAct(B, 'wave', 1.3); say(B, 'Meet Bob.', 2000); }, reduce ? 300 : 1300);
-  setTimeout(() => { A.expr = 'happy'; A.exprUntil = now + 2; doAct(A, 'wave', 1.3); say(A, 'Meet Alice, his coach.', 2200); }, reduce ? 900 : 2300);
-  setTimeout(() => { intro = false; idleSince = now; }, 4600);
-  layer.classList.add('ready');
-  requestAnimationFrame((t) => { last = t; frame(t); });
 }
