@@ -390,6 +390,8 @@ td .wrapcell { white-space: normal; min-width: 14em; display: block; }
 .watch:hover { background: var(--sel); border-color: var(--sel); color: #fff; }
 .cap { color: var(--muted); font-size: 13.5px; margin: 12px 0 0; max-width: 80ch; }
 .panel .kicker { margin-bottom: 14px; }
+.kicker.adv { background: #fde8eb; color: #a8172c; box-shadow: inset 0 0 0 1.5px #f6c3cb; }
+.kicker.coop { background: #e2f4e7; color: #0d6a2e; box-shadow: inset 0 0 0 1.5px #b9e2c5; }
 
 /* ---------- Real-robot player ---------- */
 .tabs { display: inline-flex; gap: 3px; padding: 4px; border-radius: 999px; background: #fff; border: 1.5px solid var(--line); }
@@ -570,7 +572,7 @@ footer .mark img { width: 18px; height: 18px; }
     <article class="play adv reveal" data-mii="alice" data-face="focused" data-line="<b>Adversarial</b>: I build the scene that breaks Bob's code. He repairs it.">
       <div class="vid"><video class="inview" src="static/videos/teaser/adversarial.mp4" poster="static/images/teaser/adversarial.jpg" muted loop playsinline preload="none" aria-label="Animation: adversarial play"></video><span class="badge">Adversarial play</span></div>
       <div class="body">
-        <p class="tagline">Adversarial Alice · robustness</p>
+        <p class="tagline">Adversarial Alice / robustness</p>
         <h3>Find the scene that breaks the policy</h3>
         <dl class="facts">
           <div><dt>Alice proposes</dt><dd>Variations of the same task meant to make the current policy fail, such as a new camera view, moved objects, or a change during execution.</dd></div>
@@ -582,7 +584,7 @@ footer .mark img { width: 18px; height: 18px; }
     <article class="play coop reveal d1" data-mii="alice" data-face="happy" data-line="<b>Collaborative</b>: one step beyond what Bob solves, and he extends the same program.">
       <div class="vid"><video class="inview" src="static/videos/teaser/collaborative.mp4" poster="static/images/teaser/collaborative.jpg" muted loop playsinline preload="none" aria-label="Animation: collaborative play"></video><span class="badge">Collaborative play</span></div>
       <div class="body">
-        <p class="tagline">Cooperative Alice · generalization</p>
+        <p class="tagline">Cooperative Alice / generalization</p>
         <h3>Propose the next task to practice</h3>
         <dl class="facts">
           <div><dt>Alice proposes</dt><dd>Related tasks one step beyond what the policy solves: a different object, a different target, or a new combination of sub-tasks. When a long task fails, the trace shows which sub-tasks already succeed, so Alice can isolate the failing one.</dd></div>
@@ -593,7 +595,7 @@ footer .mark img { width: 18px; height: 18px; }
     </article>
   </div>
   <article class="bobcard reveal" data-mii="bob" data-face="happy" data-line="My RALLY version writes every decision as an explicit rule, so Alice can read it.">
-    <p class="tagline">RALLY-Bob · a harness built for Alice</p>
+    <p class="tagline">RALLY-Bob / a harness built for Alice</p>
     <h3>Write every decision as an explicit rule</h3>
     <dl class="facts">
       <div><dt>The policy</dt><dd>A sequence of actions, such as acquiring and placing an object. Each action holds if-else decisions that choose what the robot does next from observations of the scene. For example, after a lift, the policy checks whether the bottle rose; if not, it opens the gripper, retreats, and retries with a different grasp depth.</dd></div>
@@ -649,7 +651,7 @@ footer .mark img { width: 18px; height: 18px; }
     <p class="lead reveal">Alice is compared with proposers that choose scenes or tasks from execution outcomes alone. Every row starts from the same policies of Bob (ASPIRE, Sonnet 5.5).</p>
     <div class="two">
       <div class="panel reveal">
-        <p class="kicker" style="color: var(--adv)">Adversarial · 12 tasks</p>
+        <p class="kicker adv">Adversarial / 12 tasks</p>
         <div class="table-wrap">
           <table>
             <thead><tr><th>Scenes proposed by</th><th>PRO</th><th>PLUS</th><th>MAX Base</th><th>MAX Dyn.</th></tr></thead>
@@ -665,7 +667,7 @@ footer .mark img { width: 18px; height: 18px; }
         </div>
       </div>
       <div class="panel reveal d1">
-        <p class="kicker" style="color: var(--coop)">Cooperative · other nine tasks</p>
+        <p class="kicker coop">Cooperative / other nine tasks</p>
         <div class="table-wrap">
           <table>
             <thead><tr><th>Tasks proposed by</th><th>Spatial</th><th>Object</th><th>Goal</th><th>LIBERO-10</th></tr></thead>
@@ -697,12 +699,12 @@ footer .mark img { width: 18px; height: 18px; }
     <p class="lead reveal">The same games with ASPIRE as the harness and another model as both Alice and Bob.</p>
     <div class="two">
       <div class="panel reveal">
-        <p class="kicker" style="color: var(--adv)">Adversarial · GPT-6.1 Sol</p>
+        <p class="kicker adv">Adversarial / GPT-6.1 Sol</p>
         <div class="db" id="chart-sol"></div>
         <p class="cap">Overall success on LIBERO-Pro, Plus and MAX, for Spatial, Object and Goal.</p>
       </div>
       <div class="panel reveal d1">
-        <p class="kicker" style="color: var(--coop)">Cooperative · Fable 5.2</p>
+        <p class="kicker coop">Cooperative / Fable 5.2</p>
         <div class="db" id="chart-fable"></div>
         <p class="cap">Success on the other nine tasks of each suite, from the policy of task 0.</p>
       </div>
@@ -839,7 +841,7 @@ footer .mark img { width: 18px; height: 18px; }
     tv.src = "static/videos/teaser/" + s.id + ".mp4";
     tv.poster = "static/images/teaser/" + s.id + ".jpg";
     shotEls.forEach(function (el, k) { el.classList.toggle("on", k === i); el.querySelector(".prog i").style.width = k < i ? "100%" : "0"; });
-    tNow.innerHTML = "Part " + (i + 1) + " of 5 · " + s.ttl + " <span>— " + s.desc + "</span>";
+    tNow.innerHTML = "Part " + (i + 1) + " of 5 / " + s.ttl + " <span>— " + s.desc + "</span>";
     if (go) play(tv);
   }
   tv.addEventListener("timeupdate", function () {
@@ -1134,14 +1136,14 @@ footer .mark img { width: 18px; height: 18px; }
     el.innerHTML = h + "</tbody>";
   }
   rwTable($("#rw-short"), [
-    { title: "Adversarial Alice · can in box", mode: "adv", rows: [["Original task", 8, 20, 0], ["Occluded", 0, 14, 15.05], ["Moving target", 0, 20, 36.7]] },
-    { title: "Cooperative Alice · new tasks", mode: "coop", rows: [["Different object: strawberry in box", 0, 19, 52.8], ["Different target: can in a bowl", 0, 20, 99.15], ["Different object and target: cup in a bowl", 0, 20, 73.25], ["Different object and target: cup in another cup", 0, 15, 86.15]] }
+    { title: "Adversarial Alice / can in box", mode: "adv", rows: [["Original task", 8, 20, 0], ["Occluded", 0, 14, 15.05], ["Moving target", 0, 20, 36.7]] },
+    { title: "Cooperative Alice / new tasks", mode: "coop", rows: [["Different object: strawberry in box", 0, 19, 52.8], ["Different target: can in a bowl", 0, 20, 99.15], ["Different object and target: cup in a bowl", 0, 20, 73.25], ["Different object and target: cup in another cup", 0, 15, 86.15]] }
   ], "short");
   rwTable($("#rw-long"), [
     { title: "", mode: "", rows: [["Original task: replace strawberry with can in a tray", 8, 18, null]] },
     { title: "Adversarial Alice", mode: "adv", rows: [["Occluded", 0, 15, 0], ["Moving target", 0, 16, 39.0]] },
-    { title: "Cooperative Alice · new tasks", mode: "coop", rows: [["Different target: replace strawberry with can in a bowl", 3, 17, 81.8], ["Different object: replace can with green tea box in a tray", 0, 14, 120.5]] },
-    { title: "Cooperative Alice · starting from task 9 of LIBERO-10", mode: "coop", rows: [["Different object and container: put strawberry in a cabinet and close the door", 0, 12, 158.35]] }
+    { title: "Cooperative Alice / new tasks", mode: "coop", rows: [["Different target: replace strawberry with can in a bowl", 3, 17, 81.8], ["Different object: replace can with green tea box in a tray", 0, 14, 120.5]] },
+    { title: "Cooperative Alice / starting from task 9 of LIBERO-10", mode: "coop", rows: [["Different object and container: put strawberry in a cabinet and close the door", 0, 12, 158.35]] }
   ], "long");
   document.querySelectorAll(".watch").forEach(function (b) {
     b.addEventListener("click", function () {
