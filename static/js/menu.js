@@ -11,14 +11,23 @@
   // Original synthesized console tones. A single master gain ducks all effects
   // and the menu and tennis music, without touching the research players.
   let ac, bus, reverb, lastTick=-1, song, songIndex=0, hasFocus=true;
-  const quiet=()=>!active||document.hidden||!hasFocus||media.some(v=>!v.paused && !v.ended);
+  // The menu music plays through the whole page. It gives way to a player video (teaser, long video)
+  // or any video with sound; the short silent loops in the page do not stop it.
+  const loud=v=>!v.paused&&!v.ended&&(v.controls||!v.muted);
+  const quiet=()=>document.hidden||!hasFocus||media.some(loud);
   let matchMusic=false;
+  // Optional menu track: if static/audio/menu.mp3 exists it replaces the synthesized menu loop.
+  // The tennis match keeps its own synthesized music.
+  const track=new Audio();track.loop=true;track.preload='none';track.volume=.5;
+  let trackOK=false,trackAsked=false;
+  track.addEventListener('canplay',()=>{trackOK=true;mix();});
   function mix(){
     const audible=soundOn&&ac?.state==='running'&&!quiet();
     sound.dataset.state=!soundOn?'off':audible?'on':'suspended';
     sound.setAttribute('aria-pressed',String(audible));
-    if(!audible){clearInterval(song);song=null;}
-    else if(!song)startMusic();
+    if(!audible){clearInterval(song);song=null;track.pause();}
+    else if(trackOK&&!matchMusic){clearInterval(song);song=null;track.play().catch(()=>{});}
+    else{track.pause();if(!song)startMusic();}
     if(!ac)return;
     const t=ac.currentTime;
     bus.gain.cancelScheduledValues(t);
@@ -37,6 +46,7 @@
       }
       if(ac.state!=='running')await ac.resume();
     }catch{soundOn=false;}
+    if(soundOn&&!trackAsked){trackAsked=true;track.src='static/audio/menu.mp3';track.load();}
     mix();
   }
   function note(f,len=.16,amp=.14,delay=0,end=f,wave='sine',attack=.004){
@@ -120,6 +130,7 @@
   function music(play){
     matchMusic=play;
     if(song)startMusic();
+    mix();
   }
   mix();
   sound.addEventListener('click',async()=>{
@@ -135,7 +146,7 @@
   };
   document.addEventListener('pointerdown',recoverSound,{passive:true});
   document.addEventListener('keydown',recoverSound);
-  for(const v of media)for(const ev of ['play','playing','pause','ended','emptied'])v.addEventListener(ev,mix);
+  for(const v of media)for(const ev of ['play','playing','pause','ended','emptied','volumechange'])v.addEventListener(ev,mix);
   const refresh=()=>{mix();updateVideos();document.dispatchEvent(new Event('rallyvisibility'));};
   document.addEventListener('visibilitychange',refresh);
   addEventListener('blur',()=>{hasFocus=false;mix();});
@@ -280,4 +291,43 @@
   });
   window.Rally={fx,music,refresh,storage,get paused(){return paused;},get visible(){return active&&!document.hidden;},get intro(){return intro;},enter,get age(){return introStart?(performance.now()-introStart)/1000:0;}};
   document.dispatchEvent(new Event('rallyready'));
+})();
+
+/* Tilting pointer: with a mouse, the hand picture is drawn by the page and leans the way the mouse moves,
+   then settles upright again. Without this script (or with reduced motion) the CSS cursor in menu.css stays. */
+(() => {
+  'use strict';
+  if(!matchMedia('(pointer:fine)').matches||matchMedia('(prefers-reduced-motion: reduce)').matches)return;
+  const root=document.documentElement, hand=document.createElement('div');
+  hand.id='hand';hand.setAttribute('aria-hidden','true');
+  const MAX=38, GAIN=1.4, STIFF=170, DAMP=14;   // deg, deg per px/frame, spring constants
+  let x=0,y=0,lastX=0,lastT=0,target=0,angle=0,speed=0,frame=0,prev=0,shown=false;
+  const place=()=>{hand.style.transform='translate('+x+'px,'+y+'px) rotate('+angle.toFixed(2)+'deg)';};
+  const show=on=>{
+    if(on===shown)return;shown=on;
+    if(on&&!hand.isConnected)document.body.appendChild(hand);
+    root.classList.toggle('hand-on',on);
+  };
+  const step=now=>{
+    const dt=Math.min(.05,(now-prev)/1000||.016);prev=now;
+    target*=Math.exp(-dt*9);                       // the lean fades once the mouse stops
+    speed+=((target-angle)*STIFF-speed*DAMP)*dt;angle+=speed*dt;
+    place();
+    frame=Math.abs(angle)>.05||Math.abs(speed)>.5||Math.abs(target)>.05?requestAnimationFrame(step):0;
+  };
+  addEventListener('pointermove',ev=>{
+    if(ev.pointerType!=='mouse')return;
+    const now=ev.timeStamp,dt=Math.max(4,now-lastT);
+    if(shown&&now-lastT<120){
+      const lean=(ev.clientX-lastX)/dt*16*GAIN;
+      target=Math.max(-MAX,Math.min(MAX,target*.6+lean));
+    }
+    x=ev.clientX;y=ev.clientY;lastX=x;lastT=now;
+    show(!document.fullscreenElement);place();
+    if(!frame){prev=performance.now();frame=requestAnimationFrame(step);}
+  },{passive:true});
+  // The drawn hand cannot follow the mouse outside the page or into a full-screen video.
+  root.addEventListener('mouseleave',()=>show(false));
+  addEventListener('blur',()=>show(false));
+  document.addEventListener('fullscreenchange',()=>{if(document.fullscreenElement)show(false);});
 })();
